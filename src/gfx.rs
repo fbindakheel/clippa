@@ -219,31 +219,38 @@ impl Painter {
         unsafe { self.brush.SetColor(&c.into()) };
         &self.brush
     }
-    // SAFETY (all drawing methods): calls are made between BeginDraw and EndDraw with resources
-    // from the same render target; errors surface at EndDraw.
+    // Drawing methods run between BeginDraw and EndDraw with resources from the same render target.
+    // Direct2D reports misuse at EndDraw instead of failing in the call.
     pub fn clear(&self, c: Color) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.Clear(Some(&c.into())) }
     }
     pub fn rect(&self, r: RectF, c: Color) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.FillRectangle(&r.d2d(), self.b(c)) }
     }
     pub fn rrect(&self, r: RectF, rad: f32, c: Color) {
         let q = D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: rad, radiusY: rad };
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.FillRoundedRectangle(&q, self.b(c)) }
     }
     /// Stroke drawn just inside `r`.
     pub fn outline(&self, r: RectF, rad: f32, c: Color, w: f32) {
         let q = D2D1_ROUNDED_RECT { rect: r.inset(w / 2.0).d2d(), radiusX: rad, radiusY: rad };
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.DrawRoundedRectangle(&q, self.b(c), w, None) }
     }
     pub fn line(&self, a: (f32, f32), b: (f32, f32), c: Color, w: f32) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.DrawLine(v2(a), v2(b), self.b(c), w, &fx().round) }
     }
     pub fn circle(&self, c: (f32, f32), r: f32, col: Color) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.FillEllipse(&D2D1_ELLIPSE { point: v2(c), radiusX: r, radiusY: r }, self.b(col)) }
     }
     pub fn ellipse_outline(&self, r: RectF, c: Color, w: f32) {
         let e = D2D1_ELLIPSE { point: v2(r.center()), radiusX: r.w / 2.0, radiusY: r.h / 2.0 };
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.DrawEllipse(&e, self.b(c), w, None) }
     }
     /// Polyline with round joins; `fill` closes and fills it instead.
@@ -255,6 +262,7 @@ impl Painter {
             return self.circle(pts[0], w / 2.0, c);
         }
         let build = || -> Result<ID2D1PathGeometry> {
+            // SAFETY: the geometry sink is used and closed within this block.
             unsafe {
                 let g = fx().d2d.CreatePathGeometry()?;
                 let s = g.Open()?;
@@ -266,6 +274,7 @@ impl Painter {
             }
         };
         if let Ok(g) = build() {
+            // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
             unsafe {
                 if fill {
                     self.rt.FillGeometry(&g, self.b(c), None)
@@ -282,14 +291,17 @@ impl Painter {
     /// Wrapping text from the top of `r`. Returns its height.
     pub fn para(&self, s: &str, r: RectF, size: f32, c: Color) -> f32 {
         let l = fx().layout(s, size, REGULAR, r.w);
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.DrawTextLayout(v2((r.x, r.y)), &l, self.b(c), D2D1_DRAW_TEXT_OPTIONS_NONE) };
         let mut m = DWRITE_TEXT_METRICS::default();
+        // SAFETY: out-pointer to a local.
         unsafe { _ = l.GetMetrics(&mut m) };
         m.height
     }
     #[allow(clippy::too_many_arguments)]
     fn text_impl(&self, s: &str, r: RectF, size: f32, weight: i32, c: Color, al: Align, clip: bool) {
         let l = fx().layout(s, size, weight, r.w);
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe {
             _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             _ = l.SetMaxHeight(r.h);
@@ -312,12 +324,15 @@ impl Painter {
         self.text_impl(glyph.encode_utf8(&mut [0; 4]), r, size, ICONS, c, Align::Center, false)
     }
     pub fn push_clip(&self, r: RectF) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) }
     }
     pub fn pop_clip(&self) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.PopAxisAlignedClip() }
     }
     pub fn transform(&self, m: Matrix3x2) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.SetTransform(&m) }
     }
     pub fn bitmap(&self, img: &Image) -> Result<ID2D1Bitmap> {
@@ -347,9 +362,11 @@ impl Painter {
         } else {
             D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
         };
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.DrawBitmap(b, Some(&dst.d2d()), 1.0, m, None) }
     }
     pub fn layout(&self, l: &IDWriteTextLayout, at: (f32, f32), c: Color) {
+        // SAFETY: live target between BeginDraw and EndDraw; arguments outlive the call.
         unsafe { self.rt.DrawTextLayout(v2(at), l, self.b(c), D2D1_DRAW_TEXT_OPTIONS_NONE) }
     }
 }

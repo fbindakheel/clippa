@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  lint:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+        shell: bash
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - run: cargo test --locked --lib
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - run: cargo build --locked --release --bin clippa
+      - name: Size budget (10 MB)
+        shell: bash
+        run: test "$(stat -c %s target/release/clippa.exe)" -lt 10000000

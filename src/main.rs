@@ -1,3 +1,4 @@
+#![deny(clippy::undocumented_unsafe_blocks)]
 #![windows_subsystem = "windows"]
 use clippa::*;
 

@@ -205,7 +205,7 @@ impl<'a> Ui<'a> {
         st.invoke = 0;
         if let Some((r, s)) = st.tip.take() {
             let (w, _) = fx().measure(&s, 12.0, REGULAR, 1e4);
-            // SAFETY of geometry only: keep the tip on the surface.
+            // Keep the tip on the surface. SAFETY: plain getter on a live target.
             let max = unsafe { self.p.rt.GetSize() };
             let x = (r.x + r.w / 2.0 - w / 2.0 - 8.0).clamp(4.0, (max.width - w - 20.0).max(4.0));
             let y = if r.b() + 34.0 > max.height { r.y - 32.0 } else { r.b() + 6.0 };

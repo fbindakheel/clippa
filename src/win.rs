@@ -187,6 +187,7 @@ pub fn detach_state(hwnd: HWND) {
 /// The pointer must have been stored by [`attach_state`] with the same `T` and still be live.
 /// Windows may re-enter a window procedure; callers keep borrows short around calls that do.
 pub unsafe fn window_state<'a, T>(hwnd: HWND) -> Option<&'a mut T> {
+    // SAFETY: guaranteed by the caller, see above.
     unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut T).as_mut() }
 }
 

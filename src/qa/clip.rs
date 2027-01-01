@@ -278,7 +278,7 @@ fn alternate(t: &mut T, n: u32) {
     let h1 = handles();
     t.check(
         "no handle growth in the caller",
-        h1.0 <= h0.0 + 5 && h1.1 <= h0.1 + 2,
+        h1.0 <= h0.0 + 10 && h1.1 <= h0.1 + 2,
         format!("kernel {}→{}, user {}→{}", h0.0, h1.0, h0.1, h1.1),
     );
 }

@@ -571,8 +571,8 @@ impl View for Settings {
                         "Delete all {} screenshots in the history? They go to the Recycle Bin.",
                         n.len()
                     ));
-                    // SAFETY: modal question owned by our window.
                     if n.is_empty()
+                        // SAFETY: modal question owned by our window; the strings outlive the call.
                         || unsafe {
                             MessageBoxW(
                                 Some(h),

@@ -1,4 +1,5 @@
 //! Clippa: one executable, several short-lived roles. See docs/ARCHITECTURE.md.
+#![deny(clippy::undocumented_unsafe_blocks)]
 pub mod capture;
 pub mod clipboard;
 pub mod codec;

@@ -263,19 +263,24 @@ pub fn run(shots: Option<&str>) -> i32 {
     check("Esc cancels without output", if c == Some(10) && i.is_none() { Ok(()) } else { Err(format!("code {c:?}")) });
     // Windows reports the real pointer once when capture starts, and the lasso records every
     // point, so draw around the real pointer and repeat if somebody moved it meanwhile.
-    let (mut i, mut c0) = (None, (0, 0));
+    let (mut i, mut c0, mut moved) = (None, (0, 0), true);
     for _ in 0..5 {
         let p = capture::cursor_pos();
         c0 = (p.0.clamp(m0.x + 150, m0.right() - 150) - 100, p.1.clamp(m0.y + 150, m0.bottom() - 150) - 100);
         let sq = [c0, (c0.0 + 200, c0.1), (c0.0 + 200, c0.1 + 200), (c0.0, c0.1 + 200)];
         i = with("--capture freeform", &|h| h.drag(&[sq[0], sq[1], sq[2], sq[3], (sq[0].0, sq[0].1 + 2)])).1;
-        if capture::cursor_pos() == p {
+        moved = capture::cursor_pos() != p;
+        if !moved {
             break;
         }
     }
+    if moved {
+        println!("[SKIP] freeform: the real pointer moved during all five attempts");
+    }
     check(
-        "freeform",
+        if moved { "freeform (not judged)" } else { "freeform" },
         match &i {
+            _ if moved => Ok(()),
             Some(i) if i.w == 201 && i.h == 201 => {
                 let want = color(c0.0 + 100 - all.x, c0.1 + 190 - all.y);
                 if i.pixel(100, 190).is_some_and(|p| p[..3] == want && p[3] == 255) {
