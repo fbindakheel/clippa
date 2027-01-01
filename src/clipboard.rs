@@ -32,8 +32,16 @@ pub const PNG_FORMAT: &str = "PNG";
 
 /// Proof that this thread has the clipboard open. Not `Send`: the opening thread must close it.
 pub struct ClipboardGuard(PhantomData<*const ()>);
+/// When this variable is set, neither this process nor any child can open the clipboard. Tests that
+/// put real windows on the real desktop set it, so that even a click on Copy cannot reach the
+/// signed-in user's clipboard.
+pub const BLOCK_ENV: &str = "CLIPPA_BLOCK_CLIPBOARD";
+
 impl ClipboardGuard {
     pub fn try_open(owner: HWND) -> Result<ClipboardGuard> {
+        if std::env::var_os(BLOCK_ENV).is_some() {
+            return Err(E_ACCESSDENIED.into());
+        }
         // SAFETY: owner is a live window of this thread; the guard closes on every path.
         unsafe { OpenClipboard(Some(owner))? };
         OPEN_SINCE.store(now_us(), Ordering::Release);
@@ -132,14 +140,8 @@ pub struct Retry {
     /// Write even if the current owner is hung. Only set when the user presses Retry.
     pub force: bool,
 }
-pub const AUTO: Retry = Retry {
-    window_ms: RETRY_WINDOW_MS,
-    force: false,
-};
-pub const FORCED: Retry = Retry {
-    window_ms: RETRY_WINDOW_MS,
-    force: true,
-};
+pub const AUTO: Retry = Retry { window_ms: RETRY_WINDOW_MS, force: false };
+pub const FORCED: Retry = Retry { window_ms: RETRY_WINDOW_MS, force: true };
 /// Extra time the helper gets for process start and the write itself before it is killed.
 const HELPER_GRACE_MS: u32 = 2500;
 /// Added when the user explicitly asks to write past a hung owner (Windows waits 5 s for it).
@@ -153,22 +155,9 @@ fn unresponsive_owner() -> Option<u32> {
     unsafe {
         let owner = GetClipboardOwner().ok()?;
         SetLastError(WIN32_ERROR(0));
-        let ok = SendMessageTimeoutW(
-            owner,
-            WM_NULL,
-            WPARAM(0),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG,
-            OWNER_PROBE_MS,
-            None,
-        );
+        let ok = SendMessageTimeoutW(owner, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, OWNER_PROBE_MS, None);
         // Elevated owners refuse the probe and vanished ones have no window: neither blocks us.
-        if ok.0 != 0
-            || matches!(
-                GetLastError(),
-                ERROR_ACCESS_DENIED | ERROR_INVALID_WINDOW_HANDLE
-            )
-        {
+        if ok.0 != 0 || matches!(GetLastError(), ERROR_ACCESS_DENIED | ERROR_INVALID_WINDOW_HANDLE) {
             return None;
         }
         Some(win::window_pid(owner))
@@ -185,10 +174,7 @@ pub fn holder() -> Option<(u32, String)> {
     // SAFETY: the window may die at any moment; window_pid copes.
     let hwnd = unsafe { GetOpenClipboardWindow() }.ok()?;
     let pid = win::window_pid(hwnd);
-    Some((
-        pid,
-        win::process_name(pid).unwrap_or_else(|| format!("process {pid}")),
-    ))
+    Some((pid, win::process_name(pid).unwrap_or_else(|| format!("process {pid}"))))
 }
 
 pub fn format_id(name: &str) -> u32 {
@@ -206,21 +192,9 @@ struct Written {
 }
 
 /// Opens with bounded backoff, verifies nobody copied something newer, then replaces the contents.
-fn publish(
-    owner: HWND,
-    bufs: Vec<(u32, GlobalBuf)>,
-    baseline: u32,
-    window_ms: u32,
-    force: bool,
-) -> Written {
+fn publish(owner: HWND, bufs: Vec<(u32, GlobalBuf)>, baseline: u32, window_ms: u32, force: bool) -> Written {
     let start = now_us();
-    let mut out = Written {
-        status: Status::Busy,
-        attempts: 0,
-        holder_pid: 0,
-        held_us: 0,
-        hresult: 0,
-    };
+    let mut out = Written { status: Status::Busy, attempts: 0, holder_pid: 0, held_us: 0, hresult: 0 };
     let mut delay = 2u64;
     let mut bufs = Some(bufs);
     loop {
@@ -254,11 +228,7 @@ fn publish(
                                 Err(e) => err = Some(e),
                             }
                         }
-                        if any {
-                            Ok(())
-                        } else {
-                            Err(err.unwrap_or_else(|| E_FAIL.into()))
-                        }
+                        if any { Ok(()) } else { Err(err.unwrap_or_else(|| E_FAIL.into())) }
                     });
                     drop(guard);
                     out.held_us = (now_us() - t) as u32;
@@ -323,11 +293,7 @@ impl View {
     fn map(h: HANDLE) -> Result<View> {
         // SAFETY: maps the entire section read/write.
         let v = unsafe { MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, 0) };
-        if v.Value.is_null() {
-            Err(Error::from_thread())
-        } else {
-            Ok(View(v))
-        }
+        if v.Value.is_null() { Err(Error::from_thread()) } else { Ok(View(v)) }
     }
     fn base(&self) -> *mut u8 {
         self.0.Value as *mut u8
@@ -344,47 +310,27 @@ impl Drop for View {
 pub struct Entry<'a> {
     pub format: u32,
     pub len: usize,
+    #[allow(clippy::type_complexity)]
     pub write: Box<dyn FnOnce(&mut [u8]) + 'a>,
 }
 impl<'a> Entry<'a> {
     pub fn bytes(format: u32, data: impl AsRef<[u8]> + 'a) -> Entry<'a> {
-        Entry {
-            format,
-            len: data.as_ref().len(),
-            write: Box::new(move |d| d.copy_from_slice(data.as_ref())),
-        }
+        Entry { format, len: data.as_ref().len(), write: Box::new(move |d| d.copy_from_slice(data.as_ref())) }
     }
 }
 
 /// Writes `entries` through the helper. `baseline` is the clipboard sequence number at the moment
 /// the user asked for the copy. Never blocks longer than the retry window plus a fixed grace.
-pub fn write_isolated(
-    exe: &str,
-    entries: Vec<Entry>,
-    baseline: u32,
-    retry: Retry,
-    desktop: Option<&str>,
-) -> Report {
+pub fn write_isolated(exe: &str, entries: Vec<Entry>, baseline: u32, retry: Retry, desktop: Option<&str>) -> Report {
     let t0 = now_us();
-    let mut rep = Report {
-        status: Status::Failed,
-        attempts: 0,
-        holder: None,
-        held_us: 0,
-        total_us: 0,
-        hresult: 0,
-    };
+    let mut rep = Report { status: Status::Failed, attempts: 0, holder: None, held_us: 0, total_us: 0, hresult: 0 };
     match start_helper(exe, entries, baseline, retry, desktop) {
         Ok((child, view, _section)) => {
-            let done = child.wait(
-                retry.window_ms + HELPER_GRACE_MS + if retry.force { FORCE_GRACE_MS } else { 0 },
-            );
+            let done = child.wait(retry.window_ms + HELPER_GRACE_MS + if retry.force { FORCE_GRACE_MS } else { 0 });
             if done.is_none() {
                 // Identify who stalled us before the kill releases the lock.
                 // SAFETY: any return value is acceptable; the process name lookup tolerates stale handles.
-                let owner = unsafe { GetClipboardOwner() }
-                    .map(win::window_pid)
-                    .unwrap_or(0);
+                let owner = unsafe { GetClipboardOwner() }.map(win::window_pid).unwrap_or(0);
                 child.kill();
                 rep.status = Status::TimedOut;
                 rep.holder = win::process_name(owner);
@@ -418,9 +364,7 @@ fn start_helper(
 ) -> Result<(Child, View, Handle)> {
     assert!(entries.len() <= MAX_ITEMS);
     let align = |n: usize| n.next_multiple_of(64);
-    let total = entries
-        .iter()
-        .fold(align(size_of::<Header>()), |a, e| a + align(e.len));
+    let total = entries.iter().fold(align(size_of::<Header>()), |a, e| a + align(e.len));
     // SAFETY: the section is pagefile-backed and unnamed, so only the inheriting child can see it.
     unsafe {
         let sa = SECURITY_ATTRIBUTES {
@@ -449,22 +393,12 @@ fn start_helper(
         };
         let mut off = align(size_of::<Header>());
         for (i, e) in entries.into_iter().enumerate() {
-            h.items[i] = Item {
-                format: e.format,
-                _pad: 0,
-                offset: off as u64,
-                len: e.len as u64,
-            };
+            h.items[i] = Item { format: e.format, _pad: 0, offset: off as u64, len: e.len as u64 };
             (e.write)(std::slice::from_raw_parts_mut(view.base().add(off), e.len));
             off += align(e.len);
         }
         (view.base() as *mut Header).write(h);
-        let child = win::spawn(
-            exe,
-            &format!("--clipboard-helper {}", section.0.0 as usize),
-            &[section.0],
-            desktop,
-        )?;
+        let child = win::spawn(exe, &format!("--clipboard-helper {}", section.0.0 as usize), &[section.0], desktop)?;
         Ok((child, view, section))
     }
 }
@@ -510,10 +444,7 @@ pub fn helper_main(arg: &str) -> i32 {
     unsafe {
         let hp = view.base() as *mut Header;
         let h = hp.read();
-        if h.magic != MAGIC
-            || h.size as usize != size_of::<Header>()
-            || h.count as usize > MAX_ITEMS
-        {
+        if h.magic != MAGIC || h.size as usize != size_of::<Header>() || h.count as usize > MAX_ITEMS {
             return 4;
         }
         let mut bufs = Vec::new();
@@ -521,8 +452,7 @@ pub fn helper_main(arg: &str) -> i32 {
             if it.offset.checked_add(it.len).is_none_or(|e| e > h.total) {
                 return 5;
             }
-            let src =
-                std::slice::from_raw_parts(view.base().add(it.offset as usize), it.len as usize);
+            let src = std::slice::from_raw_parts(view.base().add(it.offset as usize), it.len as usize);
             match GlobalBuf::new(src) {
                 Ok(b) => bufs.push((it.format, b)),
                 Err(e) => {
@@ -595,10 +525,7 @@ pub fn write_dibv5(img: &Image, opaque: bool, out: &mut [u8]) {
     }
     put(56, 0x7352_4742); // LCS_sRGB
     put(108, 4); // LCS_GM_IMAGES
-    for (d, s) in body
-        .chunks_exact_mut(img.stride())
-        .zip(img.px.chunks_exact(img.stride()).rev())
-    {
+    for (d, s) in body.chunks_exact_mut(img.stride()).zip(img.px.chunks_exact(img.stride()).rev()) {
         d.copy_from_slice(s);
     }
 }
@@ -624,9 +551,7 @@ pub fn copy_image_with(
     let t = now_us();
     let opaque = img.is_opaque();
     let png = codec::encode_png(img, true);
-    let timing = CopyTiming {
-        encode_us: now_us() - t,
-    };
+    let timing = CopyTiming { encode_us: now_us() - t };
     let mut e = vec![];
     if let Ok(png) = &png {
         e.push(Entry::bytes(format_id(PNG_FORMAT), png));
@@ -643,16 +568,10 @@ pub fn copy_image_with(
 fn push_privacy(e: &mut Vec<Entry>, p: Privacy) {
     // Documented opt-out formats: a DWORD of zero means "no".
     if p.exclude_history {
-        e.push(Entry::bytes(
-            format_id("CanIncludeInClipboardHistory"),
-            [0u8; 4],
-        ));
+        e.push(Entry::bytes(format_id("CanIncludeInClipboardHistory"), [0u8; 4]));
     }
     if p.exclude_cloud {
-        e.push(Entry::bytes(
-            format_id("CanUploadToCloudClipboard"),
-            [0u8; 4],
-        ));
+        e.push(Entry::bytes(format_id("CanUploadToCloudClipboard"), [0u8; 4]));
     }
 }
 
@@ -694,10 +613,7 @@ pub fn read_format(owner: HWND, format: u32) -> Option<Vec<u8>> {
 
 pub fn read_text(owner: HWND) -> Option<String> {
     let b = read_format(owner, CF_UNICODETEXT)?;
-    let w: Vec<u16> = b
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
     Some(win::from_wide(&w))
 }
 

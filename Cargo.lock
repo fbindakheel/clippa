@@ -50,6 +50,7 @@ dependencies = [
  "image-webp",
  "png",
  "windows",
+ "windows-core",
  "windows-numerics",
 ]
 

@@ -12,8 +12,17 @@ pub fn bench() -> i32 {
         println!("monitor {:?} work {:?} scale {} hdr {:?}", x.rect, x.work, x.scale, x.hdr_white);
     }
     let all = virtual_bounds(&m);
-    for (name, r) in [("all monitors", all), ("primary", m[0].rect), ("800x600", Rect::new(m[0].rect.x, m[0].rect.y, 800, 600))] {
-        let mut v: Vec<u64> = (0..60).map(|_| { let t = now_us(); let f = grab(r, &m, false).unwrap(); assert!(f.dib.w == r.w); now_us() - t }).collect();
+    for (name, r) in
+        [("all monitors", all), ("primary", m[0].rect), ("800x600", Rect::new(m[0].rect.x, m[0].rect.y, 800, 600))]
+    {
+        let mut v: Vec<u64> = (0..60)
+            .map(|_| {
+                let t = now_us();
+                let f = grab(r, &m, false).unwrap();
+                assert!(f.dib.w == r.w);
+                now_us() - t
+            })
+            .collect();
         println!("gdi  {name} {}x{}: {}", r.w, r.h, pct(&mut v));
     }
     for x in &m {
@@ -21,7 +30,13 @@ pub fn bench() -> i32 {
         let mut err = String::new();
         for _ in 0..10 {
             let t = now_us();
-            match duplicate(x) { Ok(i) => { assert_eq!((i.w as i32, i.h as i32), (x.rect.w, x.rect.h)); v.push(now_us() - t) } Err(e) => err = e.to_string() }
+            match duplicate(x) {
+                Ok(i) => {
+                    assert_eq!((i.w as i32, i.h as i32), (x.rect.w, x.rect.h));
+                    v.push(now_us() - t)
+                }
+                Err(e) => err = e.to_string(),
+            }
         }
         println!("dxgi (cold session) {}: {} {err}", x.device, if v.is_empty() { "-".into() } else { pct(&mut v) });
     }
@@ -31,20 +46,42 @@ pub fn bench() -> i32 {
 /// Sequential captures with resource accounting.
 pub fn soak(n: u32) -> i32 {
     use windows::Win32::System::Threading::*;
-    let res = || unsafe { let mut h = 0; _ = GetProcessHandleCount(GetCurrentProcess(), &mut h); (h, GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS), mem().0) };
+    let res = || unsafe {
+        let mut h = 0;
+        _ = GetProcessHandleCount(GetCurrentProcess(), &mut h);
+        (h, GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS), mem().0)
+    };
     let m = monitors();
     let all = virtual_bounds(&m);
-    for _ in 0..5 { _ = grab(all, &m, true); }
+    for _ in 0..5 {
+        _ = grab(all, &m, true);
+    }
     let a = res();
     let (mut v, mut bad) = (vec![], 0);
     for i in 0..n {
         let t = now_us();
-        match grab(all, &m, i % 2 == 0) { Ok(f) => { let c = f.crop(Rect::new(all.x + (i % 500) as i32, all.y + 300, 640, 480)); bad += (c.w != 640) as u32 } Err(_) => bad += 1 }
+        match grab(all, &m, i % 2 == 0) {
+            Ok(f) => {
+                let c = f.crop(Rect::new(all.x + (i % 500) as i32, all.y + 300, 640, 480));
+                bad += (c.w != 640) as u32
+            }
+            Err(_) => bad += 1,
+        }
         v.push(now_us() - t);
     }
     let b = res();
     let ok = bad == 0 && b.0 <= a.0 + 5 && b.1 <= a.1 + 2 && b.2 < a.2 + 3_000_000;
-    println!("[{}] {n} sequential full-desktop captures: {bad} failed; {}; handles {}→{}, GDI {}→{}, private bytes {:.1}→{:.1} MB", if ok { "PASS" } else { "FAIL" }, pct(&mut v), a.0, b.0, a.1, b.1, a.2 as f64 / 1e6, b.2 as f64 / 1e6);
+    println!(
+        "[{}] {n} sequential full-desktop captures: {bad} failed; {}; handles {}→{}, GDI {}→{}, private bytes {:.1}→{:.1} MB",
+        if ok { "PASS" } else { "FAIL" },
+        pct(&mut v),
+        a.0,
+        b.0,
+        a.1,
+        b.1,
+        a.2 as f64 / 1e6,
+        b.2 as f64 / 1e6
+    );
     !ok as i32
 }
 pub fn mem() -> (usize, usize) {

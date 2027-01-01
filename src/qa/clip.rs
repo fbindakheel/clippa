@@ -54,6 +54,40 @@ pub fn launch(args: &[&str]) -> i32 {
     }
 }
 
+pub fn require_private_station() {
+    let mut b = [0u16; 128];
+    unsafe {
+        let st = GetProcessWindowStation().unwrap();
+        GetUserObjectInformationW(HANDLE(st.0), UOI_NAME, Some(b.as_mut_ptr() as _), 256, None).unwrap();
+    }
+    assert!(!win::from_wide(&b).eq_ignore_ascii_case("WinSta0"), "refusing to touch the user's clipboard");
+}
+
+/// The switch that protects the user's clipboard during on-screen tests.
+fn blocked(t: &mut T) {
+    let img = noise(300, 200, 7);
+    t.put_text("must survive");
+    let s0 = sequence();
+    unsafe { std::env::set_var(BLOCK_ENV, "1") };
+    let a = t.copy(&img).status;
+    let b = t.copy_w(&img, FORCED).status;
+    let s1 = sequence();
+    unsafe { std::env::remove_var(BLOCK_ENV) };
+    let text = read_text(t.owner);
+    let ok = a != Status::Ok && b != Status::Ok && s0 == s1 && text.as_deref() == Some("must survive");
+    t.check(
+        "blocked: automatic and button copies cannot reach the clipboard",
+        ok,
+        format!("{a:?}, {b:?}, sequence {s0}→{s1}, text {text:?}"),
+    );
+    let c = t.copy(&img).status;
+    t.check(
+        "blocked: control, same copy works without the switch",
+        c == Status::Ok && sequence() != s1,
+        format!("{c:?}"),
+    );
+}
+
 struct T {
     owner: HWND,
     log: String,
@@ -102,8 +136,18 @@ impl T {
 fn msg_window(class: PCWSTR) -> HWND {
     unsafe {
         CreateWindowExW(
-            Default::default(), class, None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None,
-            Some(win::hinst()), None,
+            Default::default(),
+            class,
+            None,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(win::hinst()),
+            None,
         )
         .unwrap()
     }
@@ -161,7 +205,18 @@ fn spread(v: &mut [u64]) -> String {
 pub fn inner(out: &str, args: &[&str]) -> i32 {
     let owner = unsafe {
         CreateWindowExW(
-            Default::default(), w!("STATIC"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None,
+            Default::default(),
+            w!("STATIC"),
+            None,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
         )
         .unwrap()
     };
@@ -173,11 +228,13 @@ pub fn inner(out: &str, args: &[&str]) -> i32 {
     match args {
         ["alternate", n] => alternate(&mut t, n.parse().unwrap()),
         ["contention"] => contention(&mut t),
+        ["blocked"] => blocked(&mut t),
         ["faults"] => faults(&mut t),
         ["hung"] => hung(&mut t),
         ["formats"] => formats(&mut t),
         ["latency"] => latency(&mut t),
         _ => {
+            blocked(&mut t);
             formats(&mut t);
             latency(&mut t);
             hung(&mut t);
@@ -212,10 +269,18 @@ fn alternate(t: &mut T, n: u32) {
     t.check(
         &format!("alternate {n} screenshot + {n} text copies"),
         bad_img + bad_txt == 0,
-        format!("image failures {bad_img}, text failures {bad_txt}; copy {}; lock held {}", spread(&mut lat), spread(&mut held)),
+        format!(
+            "image failures {bad_img}, text failures {bad_txt}; copy {}; lock held {}",
+            spread(&mut lat),
+            spread(&mut held)
+        ),
     );
     let h1 = handles();
-    t.check("no handle growth in the caller", h1.0 <= h0.0 + 5 && h1.1 <= h0.1 + 2, format!("kernel {}→{}, user {}→{}", h0.0, h1.0, h0.1, h1.1));
+    t.check(
+        "no handle growth in the caller",
+        h1.0 <= h0.0 + 5 && h1.1 <= h0.1 + 2,
+        format!("kernel {}→{}, user {}→{}", h0.0, h1.0, h0.1, h1.1),
+    );
 }
 fn handles() -> (u32, u32) {
     use windows::Win32::System::Threading::*;
@@ -252,7 +317,9 @@ fn formats(t: &mut T) {
         "Add-Type -A System.Windows.Forms,PresentationCore,WindowsBase; $i=[Windows.Forms.Clipboard]::GetImage(); $p=$i.GetPixel(5,7); $w=[Windows.Clipboard]::GetImage(); [IO.File]::WriteAllText('{}', \\\"$($i.Width)x$($i.Height) $($p.R),$($p.G),$($p.B) $($w.PixelWidth)x$($w.PixelHeight)\\\")",
         out.display()
     );
-    if let Ok(c) = win::spawn("powershell.exe", &format!("-NoProfile -STA -WindowStyle Hidden -Command \"{script}\""), &[], None) {
+    if let Ok(c) =
+        win::spawn("powershell.exe", &format!("-NoProfile -STA -WindowStyle Hidden -Command \"{script}\""), &[], None)
+    {
         _ = c.wait(30_000);
     }
     let got = std::fs::read_to_string(&out).unwrap_or_default();
@@ -303,13 +370,21 @@ fn faults(t: &mut T) {
     );
     _ = c.wait(6000);
     let r = t.copy(&img);
-    t.check("manual retry works once the lock is gone", r.status == Status::Ok && t.png().is_some_and(|b| b == img), format!("{:?}", r.status));
+    t.check(
+        "manual retry works once the lock is gone",
+        r.status == Status::Ok && t.png().is_some_and(|b| b == img),
+        format!("{:?}", r.status),
+    );
     // 2. Someone copies newer text while we are retrying.
     let c = actor_spawn("hold-then-write 600");
     let r = t.copy(&img);
     _ = c.wait(3000);
     let s = read_text(t.owner);
-    t.check("newer clipboard data is never overwritten", r.status == Status::Superseded && s.as_deref() == Some("newer text"), format!("{:?}, clipboard = {s:?}", r.status));
+    t.check(
+        "newer clipboard data is never overwritten",
+        r.status == Status::Superseded && s.as_deref() == Some("newer text"),
+        format!("{:?}, clipboard = {s:?}", r.status),
+    );
     // 3. A helper killed at arbitrary points must never leave the clipboard locked.
     let (mut stuck, mut killed) = (0, 0);
     let png = clippa::codec::encode_png(&img, true).unwrap();
@@ -325,7 +400,11 @@ fn faults(t: &mut T) {
         }
     }
     _ = png;
-    t.check("writer killed mid-operation never locks the clipboard", stuck == 0 && killed > 20, format!("120 runs, {killed} killed while alive, {stuck} stuck"));
+    t.check(
+        "writer killed mid-operation never locks the clipboard",
+        stuck == 0 && killed > 20,
+        format!("120 runs, {killed} killed while alive, {stuck} stuck"),
+    );
 }
 
 fn contention(t: &mut T) {
@@ -339,7 +418,11 @@ fn contention(t: &mut T) {
         if r.status == Status::Ok { ok += 1 } else { bad += 1 }
     }
     c.iter().for_each(|c| c.kill());
-    t.check("300 copies while 3 processes keep locking the clipboard", bad == 0, format!("{ok} ok, {bad} gave up; most attempts {att}; {}", spread(&mut lat)));
+    t.check(
+        "300 copies while 3 processes keep locking the clipboard",
+        bad == 0,
+        format!("{ok} ok, {bad} gave up; most attempts {att}; {}", spread(&mut lat)),
+    );
     let good = t.put_text("fine") && read_text(t.owner).as_deref() == Some("fine");
     t.check("text copy works after contention", good, String::new());
 }
@@ -378,22 +461,42 @@ fn hung(t: &mut T) {
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         (r, probe.join().unwrap())
     });
-    t.check("automatic copy refuses to freeze the clipboard behind a hung owner", r.status == Status::OwnerHung && worst < 100 && r.holder.is_some(), format!("{r:?}; longest lock seen by others {worst} ms"));
+    t.check(
+        "automatic copy refuses to freeze the clipboard behind a hung owner",
+        r.status == Status::OwnerHung && worst < 100 && r.holder.is_some(),
+        format!("{r:?}; longest lock seen by others {worst} ms"),
+    );
     let r = t.copy_w(&img, FORCED);
-    t.check("explicit retry still gets through", r.status == Status::Ok && t.png().is_some_and(|b| b == img), format!("{:?} after {} ms", r.status, r.total_us / 1000));
-    t.check("and the clipboard is healthy afterwards", t.put_text("x") && t.copy(&img).status == Status::Ok, String::new());
+    t.check(
+        "explicit retry still gets through",
+        r.status == Status::Ok && t.png().is_some_and(|b| b == img),
+        format!("{:?} after {} ms", r.status, r.total_us / 1000),
+    );
+    t.check(
+        "and the clipboard is healthy afterwards",
+        t.put_text("x") && t.copy(&img).status == Status::Ok,
+        String::new(),
+    );
     c.kill();
 
     let c = actor_spawn("handler-hang");
     let t0 = now_us();
     let r = t.copy(&img);
-    t.check("owner hanging inside its handler is cut off quickly", r.status == Status::TimedOut && now_us() - t0 < 1_300_000, format!("{r:?}"));
+    t.check(
+        "owner hanging inside its handler is cut off quickly",
+        r.status == Status::TimedOut && now_us() - t0 < 1_300_000,
+        format!("{r:?}"),
+    );
     c.kill();
     t.check("and text copy works right after", t.put_text("y"), String::new());
 
     let c = actor_spawn("live-owner");
     let r = t.copy(&img);
-    t.check("responsive owner is replaced at the first attempt", r.status == Status::Ok && r.attempts == 1, format!("{r:?}"));
+    t.check(
+        "responsive owner is replaced at the first attempt",
+        r.status == Status::Ok && r.attempts == 1,
+        format!("{r:?}"),
+    );
     c.kill();
 }
 
@@ -410,8 +513,18 @@ pub fn actor(a: &[&str]) -> i32 {
     let owner = unsafe {
         win::register_class(w!("ClippaQaActor"), Some(hang), IDC_ARROW, Default::default());
         CreateWindowExW(
-            Default::default(), w!("ClippaQaActor"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None,
-            Some(win::hinst()), None,
+            Default::default(),
+            w!("ClippaQaActor"),
+            None,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(win::hinst()),
+            None,
         )
         .unwrap()
     };

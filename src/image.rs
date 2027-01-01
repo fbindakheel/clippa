@@ -248,8 +248,7 @@ fn weights(src: usize, dst: usize) -> Vec<(usize, Vec<f32>)> {
             let c = (i as f32 + 0.5) * ratio;
             let lo = ((c - sup).floor().max(0.0) as usize).min(src - 1);
             let hi = ((c + sup).ceil() as usize).clamp(lo + 1, src);
-            let mut ws: Vec<f32> =
-                (lo..hi).map(|j| (1.0 - ((j as f32 + 0.5 - c) / sup).abs()).max(0.0)).collect();
+            let mut ws: Vec<f32> = (lo..hi).map(|j| (1.0 - ((j as f32 + 0.5 - c) / sup).abs()).max(0.0)).collect();
             let s: f32 = ws.iter().sum();
             if s <= 0.0 {
                 ws.fill(1.0 / (hi - lo) as f32);

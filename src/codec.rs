@@ -167,12 +167,8 @@ pub fn load(path: &Path, max: Option<u32>) -> Result<Image> {
     let p = win::wide(path);
     // SAFETY: the buffer passed to CopyPixels matches the stride and height given.
     unsafe {
-        let dec = wic.CreateDecoderFromFilename(
-            PCWSTR(p.as_ptr()),
-            None,
-            GENERIC_READ,
-            WICDecodeMetadataCacheOnDemand,
-        )?;
+        let dec =
+            wic.CreateDecoderFromFilename(PCWSTR(p.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
         let frame = dec.GetFrame(0)?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h)?;

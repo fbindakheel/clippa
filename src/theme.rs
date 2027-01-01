@@ -90,9 +90,19 @@ fn high_contrast() -> Option<Theme> {
         let (bg, fg, hi, hit) = (s(COLOR_WINDOW), s(COLOR_WINDOWTEXT), s(COLOR_HIGHLIGHT), s(COLOR_HIGHLIGHTTEXT));
         Some(Theme {
             dark: bg.luminance() < 0.5,
-            bg, side: bg, card: bg,
-            hover: bg.mix(fg, 0.2), press: bg.mix(fg, 0.3),
-            border: fg, text: fg, dim: fg, accent: hi, fill: hi, on_accent: hit, ok: fg, warn: fg,
+            bg,
+            side: bg,
+            card: bg,
+            hover: bg.mix(fg, 0.2),
+            press: bg.mix(fg, 0.3),
+            border: fg,
+            text: fg,
+            dim: fg,
+            accent: hi,
+            fill: hi,
+            on_accent: hit,
+            ok: fg,
+            warn: fg,
         })
     }
 }
@@ -104,7 +114,13 @@ pub fn resolve(c: ThemeChoice) -> Theme {
     match c {
         ThemeChoice::Dark => DARK,
         ThemeChoice::Light => LIGHT,
-        ThemeChoice::System => if system_is_dark() { DARK } else { LIGHT },
+        ThemeChoice::System => {
+            if system_is_dark() {
+                DARK
+            } else {
+                LIGHT
+            }
+        }
     }
 }
 

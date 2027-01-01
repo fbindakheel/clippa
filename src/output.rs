@@ -28,11 +28,8 @@ pub fn expand(pattern: &str, t: &SYSTEMTIME, mode: &str, w: u32, h: u32) -> Stri
 }
 
 fn sanitize(s: &str) -> String {
-    let s: String = s
-        .chars()
-        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '-' } else { c })
-        .take(180)
-        .collect();
+    let s: String =
+        s.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '-' } else { c }).take(180).collect();
     let s = s.trim().trim_end_matches(['.', ' ']).to_string();
     let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
     let dev = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
@@ -104,7 +101,8 @@ pub fn save_as(owner: HWND, cfg: &Config, img: &Image, mode: &str) -> std::resul
             let n = win::wide(file_name(cfg, img, mode));
             d.SetFileName(PCWSTR(n.as_ptr()))?;
             let folder = cfg.folder();
-            let start = if folder.is_dir() { folder } else { folder.parent().map(Path::to_path_buf).unwrap_or_default() };
+            let start =
+                if folder.is_dir() { folder } else { folder.parent().map(Path::to_path_buf).unwrap_or_default() };
             let f = win::wide(&start);
             if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(f.as_ptr()), None) {
                 _ = d.SetDefaultFolder(&i);
@@ -142,7 +140,10 @@ pub fn pick_open(owner: HWND, folder: bool) -> Option<PathBuf> {
         if folder {
             d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
         } else {
-            let s = [COMDLG_FILTERSPEC { pszName: w!("Images"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif;*.tif;*.tiff") }];
+            let s = [COMDLG_FILTERSPEC {
+                pszName: w!("Images"),
+                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif;*.tif;*.tiff"),
+            }];
             d.SetFileTypes(&s).ok()?;
         }
         d.Show(Some(owner)).ok()?;
@@ -155,14 +156,28 @@ pub fn open(target: impl AsRef<std::ffi::OsStr>) {
     let t = win::wide(target);
     // SAFETY: NUL-terminated string outlives the call.
     unsafe {
-        ShellExecuteW(None, w!("open"), PCWSTR(t.as_ptr()), None, None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(t.as_ptr()),
+            None,
+            None,
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
     }
 }
 pub fn reveal(path: &Path) {
     let a = win::wide(format!("/select,\"{}\"", path.display()));
     // SAFETY: as above.
     unsafe {
-        ShellExecuteW(None, None, w!("explorer.exe"), PCWSTR(a.as_ptr()), None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL);
+        ShellExecuteW(
+            None,
+            None,
+            w!("explorer.exe"),
+            PCWSTR(a.as_ptr()),
+            None,
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
     }
 }
 /// Deletes to the Recycle Bin, so a misclick is recoverable.
@@ -213,9 +228,8 @@ pub fn history_add(cfg: &Config, img: &Image) -> Option<PathBuf> {
 pub fn history_prune(cfg: &Config) {
     let max_age = std::time::Duration::from_secs(cfg.history_days as u64 * 86400);
     for (i, p) in history_list().into_iter().enumerate() {
-        let old = std::fs::metadata(&p)
-            .and_then(|m| m.modified())
-            .is_ok_and(|m| m.elapsed().is_ok_and(|e| e > max_age));
+        let old =
+            std::fs::metadata(&p).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|e| e > max_age));
         if old || i >= cfg.history_items as usize {
             _ = std::fs::remove_file(p);
         }
@@ -228,7 +242,10 @@ mod tests {
     #[test]
     fn patterns_are_safe_file_names() {
         let t = SYSTEMTIME { wYear: 2027, wMonth: 1, wDay: 2, wHour: 3, wMinute: 4, wSecond: 5, ..Default::default() };
-        assert_eq!(expand("{yyyy}-{MM}-{dd} {HH}{mm}{ss} {w}x{h} {mode}", &t, "region", 7, 8), "2027-01-02 030405 7x8 region");
+        assert_eq!(
+            expand("{yyyy}-{MM}-{dd} {HH}{mm}{ss} {w}x{h} {mode}", &t, "region", 7, 8),
+            "2027-01-02 030405 7x8 region"
+        );
         assert_eq!(expand("..\\..\\x/y:z", &t, "", 0, 0), "..-..-x-y-z");
         assert_eq!(expand("nul", &t, "", 0, 0), "_nul");
         assert_eq!(expand("  ", &t, "", 0, 0), "Screenshot");

@@ -96,6 +96,17 @@ pub struct Fx {
 }
 thread_local! { static FX: std::cell::OnceCell<&'static Fx> = const { std::cell::OnceCell::new() }; }
 
+/// Loads the DLLs and fills the process-wide font cache. Safe on any thread: the shared
+/// DirectWrite factory is free-threaded and everything else created here stays on this thread.
+pub fn warm_up() {
+    if let Ok(f) = Fx::new() {
+        for s in ["0123456789 ×#,", "ABCDEFabcdefghijklmnopqrstuvwxyz()+·"] {
+            f.measure(s, 12.0, REGULAR, 1e4);
+            f.measure(s, 12.0, SEMIBOLD, 1e4);
+        }
+    }
+}
+
 /// Per-thread factories. Leaked deliberately: each UI process has one UI thread and exits soon.
 pub fn fx() -> &'static Fx {
     FX.with(|c| *c.get_or_init(|| Box::leak(Box::new(Fx::new().expect("Direct2D is part of Windows")))))
@@ -122,7 +133,8 @@ impl Fx {
             dw.GetSystemFontCollection(&mut fonts, false)?;
             let pick = |names: [PCWSTR; 2]| {
                 let (mut i, mut ok) = (0, BOOL(0));
-                let found = fonts.as_ref().is_some_and(|f| f.FindFamilyName(names[0], &mut i, &mut ok).is_ok() && ok.as_bool());
+                let found =
+                    fonts.as_ref().is_some_and(|f| f.FindFamilyName(names[0], &mut i, &mut ok).is_ok() && ok.as_bool());
                 let n = if found { names[0] } else { names[1] };
                 win::wide(n.to_string().unwrap_or_default())
             };
@@ -145,7 +157,15 @@ impl Fx {
         // SAFETY: NUL-terminated family name.
         let f = unsafe {
             self.dw
-                .CreateTextFormat(PCWSTR(font.as_ptr()), None, DWRITE_FONT_WEIGHT(w), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))
+                .CreateTextFormat(
+                    PCWSTR(font.as_ptr()),
+                    None,
+                    DWRITE_FONT_WEIGHT(w),
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!("en-us"),
+                )
                 .expect("text format")
         };
         let mut m = self.formats.borrow_mut();
@@ -158,7 +178,9 @@ impl Fx {
     pub fn layout(&self, s: &str, size: f32, weight: i32, max_w: f32) -> IDWriteTextLayout {
         let u: Vec<u16> = s.encode_utf16().collect();
         // SAFETY: the slice carries its own length.
-        unsafe { self.dw.CreateTextLayout(&u, &self.format(size, weight), max_w.max(0.0), 100_000.0).expect("text layout") }
+        unsafe {
+            self.dw.CreateTextLayout(&u, &self.format(size, weight), max_w.max(0.0), 100_000.0).expect("text layout")
+        }
     }
     pub fn measure(&self, s: &str, size: f32, weight: i32, max_w: f32) -> (f32, f32) {
         let mut m = DWRITE_TEXT_METRICS::default();
@@ -300,7 +322,10 @@ impl Painter {
     }
     pub fn bitmap(&self, img: &Image) -> Result<ID2D1Bitmap> {
         let p = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
             dpiX: 96.0,
             dpiY: 96.0,
         };
@@ -317,7 +342,11 @@ impl Painter {
         unsafe { self.rt.CreateBitmap(size, Some(px.as_ptr() as _), img.w * 4, &p) }
     }
     pub fn image(&self, b: &ID2D1Bitmap, dst: RectF, smooth: bool) {
-        let m = if smooth { D2D1_BITMAP_INTERPOLATION_MODE_LINEAR } else { D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR };
+        let m = if smooth {
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
+        } else {
+            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+        };
         unsafe { self.rt.DrawBitmap(b, Some(&dst.d2d()), 1.0, m, None) }
     }
     pub fn layout(&self, l: &IDWriteTextLayout, at: (f32, f32), c: Color) {
@@ -347,7 +376,9 @@ impl DcTarget {
     pub fn new() -> Result<DcTarget> {
         // SAFETY: plain resource creation.
         unsafe {
-            let dc = fx().d2d.CreateDCRenderTarget(&target_props(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ALPHA_MODE_IGNORE))?;
+            let dc = fx()
+                .d2d
+                .CreateDCRenderTarget(&target_props(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ALPHA_MODE_IGNORE))?;
             let p = Painter::new(dc.cast()?)?;
             Ok(DcTarget { dc, p })
         }
@@ -374,7 +405,10 @@ pub fn flatten(img: &Image, f: impl FnOnce(&Painter)) -> Result<Image> {
         let bmp = wic.CreateBitmapFromMemory(img.w, img.h, &GUID_WICPixelFormat32bppPBGRA, img.w * 4, &pre)?;
         drop(pre);
         {
-            let rt = fx().d2d.CreateWicBitmapRenderTarget(&bmp, &target_props(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ALPHA_MODE_PREMULTIPLIED))?;
+            let rt = fx().d2d.CreateWicBitmapRenderTarget(
+                &bmp,
+                &target_props(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            )?;
             let p = Painter::new(rt)?;
             p.rt.BeginDraw();
             f(&p);

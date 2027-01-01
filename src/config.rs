@@ -74,11 +74,35 @@ pub struct Hotkey {
     pub vk: u16,
 }
 const KEY_NAMES: &[(&str, u16)] = &[
-    ("PrtSc", 0x2C), ("Space", 0x20), ("Tab", 9), ("Enter", 13), ("Esc", 27), ("Backspace", 8),
-    ("PageUp", 0x21), ("PageDown", 0x22), ("End", 0x23), ("Home", 0x24), ("Left", 0x25),
-    ("Up", 0x26), ("Right", 0x27), ("Down", 0x28), ("Insert", 0x2D), ("Delete", 0x2E),
-    ("Pause", 0x13), ("ScrollLock", 0x91), (";", 0xBA), ("=", 0xBB), (",", 0xBC), ("-", 0xBD),
-    (".", 0xBE), ("/", 0xBF), ("`", 0xC0), ("[", 0xDB), ("\\", 0xDC), ("]", 0xDD), ("'", 0xDE),
+    ("PrtSc", 0x2C),
+    ("Space", 0x20),
+    ("Tab", 9),
+    ("Enter", 13),
+    ("Esc", 27),
+    ("Backspace", 8),
+    ("PageUp", 0x21),
+    ("PageDown", 0x22),
+    ("End", 0x23),
+    ("Home", 0x24),
+    ("Left", 0x25),
+    ("Up", 0x26),
+    ("Right", 0x27),
+    ("Down", 0x28),
+    ("Insert", 0x2D),
+    ("Delete", 0x2E),
+    ("Pause", 0x13),
+    ("ScrollLock", 0x91),
+    (";", 0xBA),
+    ("=", 0xBB),
+    (",", 0xBC),
+    ("-", 0xBD),
+    (".", 0xBE),
+    ("/", 0xBF),
+    ("`", 0xC0),
+    ("[", 0xDB),
+    ("\\", 0xDC),
+    ("]", 0xDD),
+    ("'", 0xDE),
 ];
 impl Hotkey {
     pub const fn new(mods: u8, vk: u16) -> Hotkey {
@@ -250,9 +274,12 @@ pub fn instance_key() -> &'static str {
         if !p.portable {
             return "main".into();
         }
-        let h = p.dir.to_string_lossy().to_lowercase().bytes().fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ b as u64).wrapping_mul(0x100000001b3)
-        });
+        let h = p
+            .dir
+            .to_string_lossy()
+            .to_lowercase()
+            .bytes()
+            .fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
         format!("{h:x}")
     })
 }
@@ -332,8 +359,17 @@ pub fn log(cfg: &Config, line: &str) {
         // SAFETY: no preconditions.
         let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         _ = f.write_all(
-            format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} [{}] {line}\n",
-                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, std::process::id())
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} [{}] {line}\n",
+                t.wYear,
+                t.wMonth,
+                t.wDay,
+                t.wHour,
+                t.wMinute,
+                t.wSecond,
+                t.wMilliseconds,
+                std::process::id()
+            )
             .as_bytes(),
         );
     }

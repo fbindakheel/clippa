@@ -76,7 +76,9 @@ fn hdr_outputs() -> Vec<(String, f32)> {
         }
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
-        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).is_err() {
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None)
+            .is_err()
+        {
             return out;
         }
         for p in &paths[..np as usize] {
@@ -87,7 +89,11 @@ fn hdr_outputs() -> Vec<(String, f32)> {
                 id: if src { p.sourceInfo.id } else { p.targetInfo.id },
             };
             let mut c = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
-                header: head(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(), false),
+                header: head(
+                    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                    size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(),
+                    false,
+                ),
                 ..Default::default()
             };
             // Bit 1 of the flags is advancedColorEnabled.
@@ -95,7 +101,11 @@ fn hdr_outputs() -> Vec<(String, f32)> {
                 continue;
             }
             let mut w = DISPLAYCONFIG_SDR_WHITE_LEVEL {
-                header: head(DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>(), false),
+                header: head(
+                    DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                    size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>(),
+                    false,
+                ),
                 ..Default::default()
             };
             let white = if DisplayConfigGetDeviceInfo(&mut w.header) == 0 && w.SDRWhiteLevel > 0 {
@@ -104,7 +114,11 @@ fn hdr_outputs() -> Vec<(String, f32)> {
                 1.0
             };
             let mut n = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
-                header: head(DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(), true),
+                header: head(
+                    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+                    true,
+                ),
                 ..Default::default()
             };
             if DisplayConfigGetDeviceInfo(&mut n.header) == 0 {
@@ -235,7 +249,8 @@ fn draw_cursor(f: &Frame) {
         }
         let mut i = ICONINFO::default();
         if GetIconInfo(c.hCursor.into(), &mut i).is_ok() {
-            let (x, y) = (c.ptScreenPos.x - i.xHotspot as i32 - f.origin.0, c.ptScreenPos.y - i.yHotspot as i32 - f.origin.1);
+            let (x, y) =
+                (c.ptScreenPos.x - i.xHotspot as i32 - f.origin.0, c.ptScreenPos.y - i.yHotspot as i32 - f.origin.1);
             _ = DrawIconEx(f.dib.dc, x, y, c.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
             _ = DeleteObject(i.hbmMask.into());
             _ = DeleteObject(i.hbmColor.into());
@@ -261,7 +276,17 @@ pub fn duplicate(m: &Monitor) -> Result<Image> {
         let fac: IDXGIFactory1 = CreateDXGIFactory1()?;
         let (adapter, output) = find_output(&fac, &m.device)?;
         let (mut dev, mut ctx) = (None, None);
-        D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx))?;
+        D3D11CreateDevice(
+            &adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut dev),
+            None,
+            Some(&mut ctx),
+        )?;
         let (dev, ctx) = (dev.ok_or(E_FAIL)?, ctx.ok_or(E_FAIL)?);
         let dup = match output.cast::<IDXGIOutput5>() {
             Ok(o5) => o5.DuplicateOutput1(&dev, 0, &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM])?,
@@ -295,7 +320,12 @@ pub fn duplicate(m: &Monitor) -> Result<Image> {
             ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
             let bpp = if d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT { 8 } else { 4 };
             let rows: Vec<&[u8]> = (0..d.Height as usize)
-                .map(|y| std::slice::from_raw_parts((map.pData as *const u8).add(y * map.RowPitch as usize), d.Width as usize * bpp))
+                .map(|y| {
+                    std::slice::from_raw_parts(
+                        (map.pData as *const u8).add(y * map.RowPitch as usize),
+                        d.Width as usize * bpp,
+                    )
+                })
                 .collect();
             let img = if bpp == 8 {
                 scrgb_to_srgb(&rows, d.Width, m.hdr_white.unwrap_or(1.0))
@@ -340,7 +370,13 @@ fn half_to_f32(h: u16) -> f32 {
     let (s, e, m) = ((h >> 15) as u32, ((h >> 10) & 31) as u32, (h & 1023) as u32);
     let v = match e {
         0 => m as f32 * 2f32.powi(-24),
-        31 => if m == 0 { f32::INFINITY } else { f32::NAN },
+        31 => {
+            if m == 0 {
+                f32::INFINITY
+            } else {
+                f32::NAN
+            }
+        }
         _ => f32::from_bits(((e + 112) << 23) | (m << 13)),
     };
     if s == 1 { -v } else { v }
@@ -399,7 +435,14 @@ pub fn window_rect(h: HWND) -> Rect {
     let mut r = RECT::default();
     // SAFETY: the out buffer has the size passed.
     unsafe {
-        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut c_void, size_of::<RECT>() as u32).is_err() {
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut r as *mut _ as *mut c_void,
+            size_of::<RECT>() as u32,
+        )
+        .is_err()
+        {
             _ = GetWindowRect(h, &mut r);
         }
     }
